@@ -1,0 +1,6 @@
+{
+  "name": "JurisLote — Consulta Automatizada de Citações",
+  "description": "Automação jurídica alimentada por Excel que interpreta planilhas, consulta processos por estado nos tribunais via DataJud/CNJ e identifica expedições de citação para cada cliente.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
