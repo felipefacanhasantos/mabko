@@ -1005,10 +1005,10 @@ const ATTRIBUTION_LABELS: Record<string, string> = {
   NAO_APLICAVEL: 'Não aplicável',
 };
 
-export function exportResultsToExcel(
+export function buildResultsExcelBlob(
   results: ProcessRowResult[],
   sourceFileName: string
-): void {
+): { blob: Blob; fileName: string } {
   const exportRows = results.map((item) => {
     return {
       ...item.rawRow,
@@ -1036,5 +1036,25 @@ export function exportResultsToExcel(
   XLSX.utils.book_append_sheet(wb, ws, 'Resultado Citações');
 
   const baseName = sourceFileName.replace(/\.(xlsx|xls|csv)$/i, '') || 'planilha';
-  XLSX.writeFile(wb, `${baseName}_citacoes_analisadas.xlsx`);
+  const fileName = `${baseName}_citacoes_analisadas.xlsx`;
+  const arrayBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  const blob = new Blob([arrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  return { blob, fileName };
+}
+
+export function exportResultsToExcel(
+  results: ProcessRowResult[],
+  sourceFileName: string
+): void {
+  const { blob, fileName } = buildResultsExcelBlob(results, sourceFileName);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

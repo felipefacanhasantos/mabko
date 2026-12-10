@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Play, Pause, RotateCcw, Download } from 'lucide-react';
+import { Play, Pause, RotateCcw, Download, UploadCloud } from 'lucide-react';
 import type { ProcessRowResult, StatusFilterKey } from '../types';
 import { estimateRemainingTimeFromResults } from '../utils/timeEstimate';
 
@@ -13,6 +13,8 @@ interface BatchProgressStripProps {
   onPause: () => void;
   onRetryFailed: () => void;
   onExport: () => void;
+  onSaveToDrive?: () => void;
+  driveFolderName?: string;
 }
 
 export const BatchProgressStrip: React.FC<BatchProgressStripProps> = ({
@@ -25,6 +27,8 @@ export const BatchProgressStrip: React.FC<BatchProgressStripProps> = ({
   onPause,
   onRetryFailed,
   onExport,
+  onSaveToDrive,
+  driveFolderName = 'MABKO',
 }) => {
   const total = results.length;
   const completed = results.filter(
@@ -240,6 +244,17 @@ export const BatchProgressStrip: React.FC<BatchProgressStripProps> = ({
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               Reprocessar Erros ({errorCount.toLocaleString('pt-BR')})
+            </button>
+          )}
+
+          {completed > 0 && onSaveToDrive && (
+            <button
+              type="button"
+              onClick={onSaveToDrive}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 rounded-md hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <UploadCloud className="w-3.5 h-3.5" aria-hidden="true" />
+              Salvar em {driveFolderName}
             </button>
           )}
 

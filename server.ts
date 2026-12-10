@@ -418,8 +418,7 @@ app.post('/api/process-row', async (req, res) => {
         const jbRes = await searchJusbrasilProcess(
           parsedCnj.formatted,
           parsedCnj.digits,
-          resolvedCourt.acronym,
-          client
+          resolvedCourt.acronym
         );
         jusbrasilFound = jbRes.foundOnJusbrasil;
         jusbrasilReport = jbRes.searchReport || null;
@@ -428,19 +427,12 @@ app.post('/api/process-row', async (req, res) => {
         jusbrasilReport = null;
       }
 
-      const clientLower = client.trim().toLowerCase();
-      const clientMatchedInJb =
-        Boolean(clientLower) &&
-        Boolean(jusbrasilReport) &&
-        jusbrasilReport!.toLowerCase().includes(clientLower);
-
-      if (!jusbrasilFound || !clientMatchedInJb) {
+      if (!jusbrasilFound) {
         try {
           const searchRes = await searchPublicDjeFallback(
             parsedCnj.formatted,
             parsedCnj.digits,
-            resolvedCourt.acronym,
-            client
+            resolvedCourt.acronym
           );
           webSearchReport = searchRes.searchReport;
           pushSources(searchRes.sources);
@@ -453,8 +445,7 @@ app.post('/api/process-row', async (req, res) => {
         const searchRes = await searchPublicDjeFallback(
           parsedCnj.formatted,
           parsedCnj.digits,
-          resolvedCourt.acronym,
-          client
+          resolvedCourt.acronym
         );
         webSearchReport = searchRes.searchReport;
         pushSources(searchRes.sources);

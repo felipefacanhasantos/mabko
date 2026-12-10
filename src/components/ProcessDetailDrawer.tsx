@@ -1,5 +1,5 @@
-import React from 'react';
-import { X, ExternalLink, AlertTriangle, FileText } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, ExternalLink, AlertTriangle, FileText, Copy, Check } from 'lucide-react';
 import type { ProcessRowResult } from '../types';
 import { renderStatusLabel } from './ResultsTable';
 
@@ -27,7 +27,24 @@ export const ProcessDetailDrawer: React.FC<ProcessDetailDrawerProps> = ({
   row,
   onClose,
 }) => {
+  const [copiedCnj, setCopiedCnj] = useState(false);
+
+  useEffect(() => {
+    setCopiedCnj(false);
+  }, [row?.rowIndex]);
+
   if (!row) return null;
+
+  const hasValidCnj = Boolean(row.processNumberFormatted && row.processNumberFormatted !== '—');
+
+  const handleCopyCnj = () => {
+    if (!hasValidCnj) return;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(row.processNumberFormatted).catch(() => {});
+    }
+    setCopiedCnj(true);
+    window.setTimeout(() => setCopiedCnj(false), 2200);
+  };
 
   return (
     <div
@@ -261,33 +278,50 @@ export const ProcessDetailDrawer: React.FC<ProcessDetailDrawerProps> = ({
         </div>
 
         {/* Footer CTA */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <span className="text-xs text-slate-600 dark:text-slate-400">
-            Conferir íntegra nos portais públicos
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            {row.processNumberFormatted && row.processNumberFormatted !== '—' && (
-              <a
-                href={`https://www.jusbrasil.com.br/consulta-processual/busca?q=${encodeURIComponent(row.processNumberFormatted)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-              >
-                Abrir Jusbrasil
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
-            )}
-            {row.resolvedCourt?.portalUrl && (
-              <a
-                href={row.resolvedCourt.portalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-800 dark:bg-blue-700 rounded-md hover:bg-blue-900 dark:hover:bg-blue-600 transition-colors whitespace-nowrap shrink-0"
-              >
-                Abrir {row.resolvedCourt.acronym}
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
-            )}
+        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 space-y-2.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-600 dark:text-slate-400">
+              Conferência direta nos portais e com extensão Loy Trust
+            </span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {hasValidCnj && (
+                <button
+                  type="button"
+                  onClick={handleCopyCnj}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {copiedCnj ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {copiedCnj ? 'CNJ Copiado' : 'Copiar CNJ'}
+                </button>
+              )}
+              {hasValidCnj && (
+                <a
+                  href={`https://www.jusbrasil.com.br/consulta-processual/busca?q=${encodeURIComponent(row.processNumberFormatted)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Abrir Jusbrasil
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              )}
+              {row.resolvedCourt?.portalUrl && (
+                <a
+                  href={row.resolvedCourt.portalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleCopyCnj}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-800 dark:bg-blue-700 rounded-md hover:bg-blue-900 dark:hover:bg-blue-600 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Abrir {row.resolvedCourt.acronym}
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              )}
+            </div>
           </div>
         </div>
       </aside>

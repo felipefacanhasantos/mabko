@@ -230,8 +230,7 @@ Regras obrigatórias:
 export async function searchJusbrasilProcess(
   formattedCnj: string,
   digits20: string,
-  courtAcronym: string,
-  clientName: string
+  courtAcronym: string
 ): Promise<{
   foundOnJusbrasil: boolean;
   searchReport: string;
@@ -239,17 +238,17 @@ export async function searchJusbrasilProcess(
 }> {
   const ai = getGeminiClient();
 
-  const prompt = `Pesquise EXCLUSIVAMENTE no Jusbrasil (site:jusbrasil.com.br) registros públicos, andamentos processuais ou publicações de diário referentes ao processo abaixo, que não foi retornado na consulta direta do tribunal:
+  const prompt = `Pesquise EXCLUSIVAMENTE no Jusbrasil (site:jusbrasil.com.br) registros públicos, andamentos processuais ou publicações de diário referentes SOMENTE ao número do processo abaixo (não restrinja nem filtre por nome de empresa ou cliente):
 - Consulta sugerida: site:jusbrasil.com.br "${formattedCnj}" OR "${digits20}"
 - Tribunal: ${courtAcronym}
-- Cliente / Parte: ${clientName || 'Não informado'}
 
 Objetivo:
-1. Verificar se o processo existe indexado no Jusbrasil (${formattedCnj}).
-2. Verificar se há menção a expedição de citação, carta de citação, mandado de citação, citação eletrônica/edital, ou intimação/expedição envolvendo "${clientName || 'as partes'}".
-3. Informar classe, vara/órgão, partes visíveis e datas encontradas nos snippets do Jusbrasil.
+1. Verificar se o processo ${formattedCnj} existe indexado no Jusbrasil.
+2. Verificar se há menção a expedição de citação, carta de citação, mandado de citação, citação eletrônica/edital ou intimação neste número de processo, independentemente do nome da empresa/parte que conste nos autos.
+3. Informar classe, vara/órgão, partes visíveis (apenas informativo) e datas encontradas nos snippets do Jusbrasil.
 
 Regras estritas:
+- Pesquise exclusivamente pelo número do processo; nunca exija correspondência com nome específico de parte/cliente.
 - Informe SOMENTE o que constar nos resultados reais retornados pela busca no Jusbrasil.
 - Se não houver nenhum resultado real para este processo no Jusbrasil, responda exatamente: "NENHUM_REGISTRO_JUSBRASIL".
 - Nunca invente movimentações, datas ou nomes.`;
@@ -313,18 +312,17 @@ Regras estritas:
 export async function searchPublicDjeFallback(
   formattedCnj: string,
   digits20: string,
-  courtAcronym: string,
-  clientName: string
+  courtAcronym: string
 ): Promise<{ searchReport: string; sources: GroundingSource[] }> {
   const ai = getGeminiClient();
 
-  const prompt = `Pesquise registros públicos judiciais, portais oficiais do tribunal (${courtAcronym}, e-Proc, PJe, consulta pública), Jusbrasil (site:jusbrasil.com.br), DJEN (Diário de Justiça Eletrônico Nacional) ou publicações de Diário de Justiça Eletrônico (DJe) na web para o processo:
+  const prompt = `Pesquise registros públicos judiciais, portais oficiais do tribunal (${courtAcronym}, e-Proc, PJe, consulta pública), Jusbrasil (site:jusbrasil.com.br), Escavador (site:escavador.com), DJEN (Diário de Justiça Eletrônico Nacional) ou publicações de Diário de Justiça Eletrônico (DJe) na web usando SOMENTE o número do processo abaixo (ignore qualquer nome de empresa/cliente):
 - Número CNJ: ${formattedCnj} (ou ${digits20})
 - Tribunal: ${courtAcronym}
-- Cliente / Parte: ${clientName}
 
-Objetivo: verificar se há menção pública a este processo e, em especial, se existe expedição de citação, carta de citação, mandado de citação ou citação eletrônica/edital envolvendo "${clientName}".
+Objetivo: verificar se há menção pública a este número de processo e, em especial, se existe expedição de citação, carta de citação, mandado de citação ou citação eletrônica/edital nos autos, independentemente da razão social das partes.
 Regras estritas:
+- Pesquise apenas pelo número do processo; nunca filtre nem descarte resultados por nome de cliente/empresa.
 - Informe SOMENTE o que for encontrado nos resultados reais da busca.
 - Se não houver resultados públicos verificáveis para este número de processo, responda exatamente: "NENHUM_REGISTRO_PUBLICO_ENCONTRADO".
 - Não invente datas, nomes de varas ou movimentações.`;
@@ -386,7 +384,6 @@ export interface CitationAnalysisOutput {
 function deterministicFallbackAnalysis(
   formattedCnj: string,
   courtAcronym: string,
-  clientName: string,
   dataJudHit: DataJudHit,
   jusbrasilReport?: string | null
 ): CitationAnalysisOutput {
@@ -394,8 +391,6 @@ function deterministicFallbackAnalysis(
     const lower = jusbrasilReport.toLowerCase();
     const hasCit = /cita[çc][ãa]o|cite-se|citat[óo]ri/.test(lower);
     const hasExped = /expedi[çc][ãa]o|mandado|carta|intima[çc][ãa]o/.test(lower);
-    const clientLower = clientName.trim().toLowerCase();
-    const hasClient = Boolean(clientLower) && lower.includes(clientLower);
     return {
       citationStatus: hasCit
         ? 'EXPEDIDA'
@@ -405,13 +400,8 @@ function deterministicFallbackAnalysis(
       hasCitationIssuance: hasCit,
       citationDate: null,
       citationType: hasCit ? 'Registro no Jusbrasil' : null,
-      clientAttribution:
-        hasCit && hasClient
-          ? 'CONFIRMADA_NA_FONTE'
-          : hasCit
-            ? 'POSSIVEL_DESTINATARIO_OCULTO_LGPD'
-            : 'NAO_APLICAVEL',
-      explanation: `Processo não localizado no DataJud (${courtAcronym}), mas encontrado no Jusbrasil: ${jusbrasilReport.slice(0, 260)}`,
+      clientAttribution: hasCit ? 'POSSIVEL_DESTINATARIO_OCULTO_LGPD' : 'NAO_APLICAVEL',
+      explanation: `Processo ${formattedCnj} localizado no Jusbrasil: ${jusbrasilReport.slice(0, 260)}`,
     };
   }
 
@@ -431,21 +421,16 @@ function deterministicFallbackAnalysis(
   const dateOnly = latest.date ? latest.date.slice(0, 10) : null;
   const fullText = `${latest.name} ${latest.complement ?? ''}`.toLowerCase();
   const isExplicitCitation = /cita[çc][ãa]o|cite-se|citat[óo]ri/.test(fullText);
-  const clientLower = clientName.trim().toLowerCase();
-  const hasClientInText =
-    Boolean(clientLower) && fullText.includes(clientLower);
 
   return {
     citationStatus: isExplicitCitation ? 'EXPEDIDA' : 'CONFERENCIA_NECESSARIA',
     hasCitationIssuance: isExplicitCitation,
     citationDate: dateOnly,
     citationType: latest.name,
-    clientAttribution: hasClientInText
-      ? 'CONFIRMADA_NA_FONTE'
-      : 'POSSIVEL_DESTINATARIO_OCULTO_LGPD',
+    clientAttribution: 'POSSIVEL_DESTINATARIO_OCULTO_LGPD',
     explanation: isExplicitCitation
-      ? `Identificado movimento "${latest.name}"${dateOnly ? ` em ${dateOnly}` : ''} no ${courtAcronym}. Como a API pública DataJud omite os nomes das partes por regra da LGPD, confirme o destinatário no portal do tribunal.`
-      : `Localizado ato de expedição/intimação ("${latest.name}"${dateOnly ? ` em ${dateOnly}` : ''}) no ${courtAcronym}. Recomenda-se conferir nos autos do tribunal se trata-se de citação para ${clientName || 'o cliente'}.`,
+      ? `Identificado movimento "${latest.name}"${dateOnly ? ` em ${dateOnly}` : ''} no ${courtAcronym} para o processo ${formattedCnj}.`
+      : `Localizado ato de expedição/intimação ("${latest.name}"${dateOnly ? ` em ${dateOnly}` : ''}) no ${courtAcronym}. Recomenda-se conferir nos autos se trata-se de citação.`,
   };
 }
 
@@ -463,7 +448,6 @@ export async function analyzeCitationWithGemini(params: {
     formattedCnj,
     courtName,
     courtAcronym,
-    clientName,
     dataJudHit,
     webSearchReport,
     jusbrasilReport,
@@ -484,8 +468,8 @@ export async function analyzeCitationWithGemini(params: {
       citationType: null,
       clientAttribution: 'NAO_APLICAVEL',
       explanation: dataJudHit.errorMessage
-        ? `${dataJudHit.errorMessage} ${jusbrasilChecked ? 'Também pesquisado no Jusbrasil sem retorno público.' : ''} Recomenda-se consultar diretamente no portal do ${courtAcronym}.`
-        : `Processo ${formattedCnj} não localizado na base do tribunal (${courtAcronym})${jusbrasilChecked ? ' nem nos registros públicos do Jusbrasil' : ''} (pode estar em segredo de justiça ou recém-distribuído).`,
+        ? `${dataJudHit.errorMessage}${jusbrasilChecked ? ' Também pesquisado no Jusbrasil e DJe sem retorno público.' : ''} Recomenda-se consultar diretamente no portal do ${courtAcronym}.`
+        : `Processo ${formattedCnj} não localizado na base do tribunal (${courtAcronym})${jusbrasilChecked ? ' nem nos registros públicos do Jusbrasil/DJe' : ''} (pode estar em segredo de justiça ou recém-distribuído).`,
     };
   }
 
@@ -498,7 +482,6 @@ export async function analyzeCitationWithGemini(params: {
     return deterministicFallbackAnalysis(
       formattedCnj,
       courtAcronym,
-      clientName,
       dataJudHit
     );
   }
@@ -515,11 +498,10 @@ export async function analyzeCitationWithGemini(params: {
 
   const prompt = `Você é um advogado especialista em contencioso e análise de andamentos processuais brasileiros (Tabelas Processuais Unificadas - TPU/CNJ).
 
-Analise os dados REAIS obtidos do processo abaixo para responder se há EXPEDIÇÃO DE CITAÇÃO para o cliente informado:
+Analise os dados REAIS obtidos exclusivamente pelo número do processo abaixo para responder se há EXPEDIÇÃO DE CITAÇÃO (ignore variações de razão social ou nome de empresa/cliente da planilha):
 
 - Número CNJ: ${formattedCnj}
 - Tribunal: ${courtName} (${courtAcronym})
-- Cliente alvo da verificação: "${clientName || 'Não informado'}"
 - Dados do DataJud (CNJ): ${
     dataJudHit.found
       ? `Encontrado | Classe: ${dataJudHit.classe ?? 'N/I'} | Órgão Julgador: ${dataJudHit.orgaoJulgador ?? 'N/I'} | Total de movimentações: ${dataJudHit.movements.length}`
@@ -529,25 +511,25 @@ Analise os dados REAIS obtidos do processo abaixo para responder se há EXPEDIÇ
 Movimentações relevantes extraídas do DataJud:
 ${movementsForPrompt.length > 0 ? JSON.stringify(movementsForPrompt, null, 2) : 'Nenhuma movimentação retornada.'}
 
-${hasJusbrasilData ? `Resultado da busca automática no Jusbrasil (fallback após não localização no tribunal):\n${jusbrasilReport}` : ''}
+${hasJusbrasilData ? `Resultado da busca automática no Jusbrasil:\n${jusbrasilReport}` : ''}
 
 ${hasWebData ? `Resultado da busca pública complementar (DJe / portais):\n${webSearchReport}` : ''}
 
 Critérios de decisão obrigatórios:
-1. "EXPEDIDA": Quando houver movimento explícito de expedição/realização de citação (ex: "Expedição de Carta de Citação", "Expedição de Mandado de Citação", "Citação Eletrônica", "Citação por Edital", "Citação", "Carta Precatória Citatória", "Juntada de AR - Citação") nos movimentos do DataJud, no Jusbrasil ou na publicação DJe.
-2. "CONFERENCIA_NECESSARIA": Quando houver movimento genérico de expedição (ex: "Expedição de documento", "Expedição de mandado", "Ato ordinatório", "Expedição de carta") sem especificar se é citação ou intimação, ou quando o registro no Jusbrasil/DJe mencionar citação/expedição mas sem clareza de destinatário.
-3. "NAO_LOCALIZADA": Quando o processo foi encontrado (no DataJud ou no Jusbrasil) com dados válidos, mas nenhum andamento ou trecho indica expedição de citação.
+1. "EXPEDIDA": Quando houver movimento explícito de expedição/realização de citação (ex: "Expedição de Carta de Citação", "Expedição de Mandado de Citação", "Citação Eletrônica", "Citação por Edital", "Citação", "Carta Precatória Citatória", "Juntada de AR - Citação") nos movimentos do DataJud, no Jusbrasil ou na publicação DJe, independentemente do nome da parte/empresa citada.
+2. "CONFERENCIA_NECESSARIA": Quando houver movimento genérico de expedição (ex: "Expedição de documento", "Expedição de mandado", "Ato ordinatório", "Expedição de carta") sem especificar se é citação ou intimação.
+3. "NAO_LOCALIZADA": Quando o processo foi encontrado (no DataJud, no Jusbrasil ou DJe) com dados válidos, mas nenhum andamento ou trecho indica expedição de citação.
 4. "PROCESSO_NAO_ENCONTRADO": Quando não há dados suficientes do processo em nenhuma das bases.
 
 Sobre "clientAttribution":
-- "CONFIRMADA_NA_FONTE": somente se o nome do cliente "${clientName}" aparecer explicitamente ligado à citação nos complementos, no Jusbrasil ou na publicação DJe encontrada.
-- "POSSIVEL_DESTINATARIO_OCULTO_LGPD": quando houver expedição de citação no processo, mas a fonte pública omitir o nome do destinatário (regra padrão da Resolução CNJ 121/LGPD).
+- "CONFIRMADA_NA_FONTE": quando o texto/publicação identificar o destinatário da citação nos autos.
+- "POSSIVEL_DESTINATARIO_OCULTO_LGPD": quando houver expedição de citação no processo sem identificação explícita do destinatário na base pública.
 - "NAO_APLICAVEL": quando não houver expedição de citação.
 
 Regras para "citationDate" e "citationType":
 - "citationDate": data da expedição de citação mais recente encontrada no formato YYYY-MM-DD, ou string vazia "" se não houver.
 - "citationType": modalidade identificada (ex: "Carta de Citação", "Mandado de Citação", "Citação Eletrônica", "Citação por Edital", "Expedição de Documento"), ou string vazia "" se não houver.
-- "explanation": escreva de 2 a 3 frases objetivas em português explicando exatamente o que consta nos autos públicos (ou no Jusbrasil, se localizado lá) para o advogado, citando o nome do movimento e a data (se houver), e deixando claro se o destinatário precisa ser conferido no portal ${courtAcronym} caso a base pública oculte partes.`;
+- "explanation": escreva de 2 a 3 frases objetivas em português explicando exatamente o que consta nos autos públicos (DataJud, Jusbrasil ou DJe) para este número de processo, citando o nome do movimento e a data (se houver).`;
 
   try {
     const response = await generateWithResilience(
@@ -624,7 +606,6 @@ Regras para "citationDate" e "citationType":
     return deterministicFallbackAnalysis(
       formattedCnj,
       courtAcronym,
-      clientName,
       dataJudHit,
       jusbrasilReport
     );

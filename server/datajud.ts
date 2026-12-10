@@ -168,6 +168,10 @@ function buildHitFromSources(sources: RawDataJudSource[]): DataJudHit {
 const DATAJUD_HTTP_TIMEOUT_MS = 90000;
 const DATAJUD_ES_TIMEOUT = '70s';
 
+function getEffectiveDataJudKey(): string {
+  return process.env.DATAJUD_API_KEY || DEFAULT_DATAJUD_PUBLIC_API_KEY;
+}
+
 // Per-court throttle map so overloaded courts (e.g., TJRJ, TJSP) aren't hit concurrently after 429 or shard rejection
 const courtNextAllowedAt = new Map<string, number>();
 
@@ -269,6 +273,19 @@ async function executeDataJudSearch(
       };
     }
 
+    if (response.status === 401 || response.status === 403) {
+      const text = await response.text().catch(() => '');
+      return {
+        confirmed: false,
+        foundDigits: new Set(),
+        rateLimited: false,
+        httpStatus: response.status,
+        failedShards: 0,
+        totalShards: 0,
+        errorMessage: `DataJud (${courtAlias.toUpperCase()}) retornou HTTP ${response.status}: ${text.slice(0, 120)}`,
+      };
+    }
+
     if (!response.ok) {
       const text = await response.text().catch(() => '');
       return {
@@ -278,7 +295,7 @@ async function executeDataJudSearch(
         httpStatus: response.status,
         failedShards: 0,
         totalShards: 0,
-        errorMessage: `DataJud retornou HTTP ${response.status}: ${text.slice(0, 160)}`,
+        errorMessage: `DataJud (${courtAlias.toUpperCase()}) retornou HTTP ${response.status}: ${text.slice(0, 120)}`,
       };
     }
 
@@ -390,7 +407,7 @@ export async function queryDataJudBatch(
     return { hitsByDigits, batchError: null };
   }
 
-  const apiKey = process.env.DATAJUD_API_KEY || DEFAULT_DATAJUD_PUBLIC_API_KEY;
+  const apiKey = getEffectiveDataJudKey();
 
   let pendingDigits = [...uniqueDigits];
   let lastStatus = 0;

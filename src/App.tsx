@@ -1,5 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Trash2, CheckCircle2, Circle, Globe, Moon, Sun } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Trash2,
+  CheckCircle2,
+  Circle,
+  Globe,
+  Moon,
+  Sun,
+  FolderOpen,
+  ExternalLink,
+  LogOut,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
 import { TopBar, type AppView } from './components/TopBar';
 import { UploadWorkspace } from './components/UploadWorkspace';
 import { BatchProgressStrip } from './components/BatchProgressStrip';
@@ -7,6 +18,11 @@ import { ResultsTable } from './components/ResultsTable';
 import { ProcessDetailDrawer } from './components/ProcessDetailDrawer';
 import { CourtsDirectoryView } from './components/CourtsDirectoryView';
 import {
+  GoogleSignInButton,
+  SaveToMabkoModal,
+} from './components/GoogleDrivePanel';
+import {
+  buildResultsExcelBlob,
   downloadSampleTemplate,
   exportResultsToExcel,
   getSampleWorkbook,
@@ -14,6 +30,18 @@ import {
   parseSpreadsheetFile,
   type ParsedWorkbook,
 } from './utils/excel';
+import {
+  clearGoogleAccessToken,
+  initGoogleAuth,
+  signInWithGoogleDrive,
+  signOutGoogleDrive,
+} from './utils/googleAuth';
+import {
+  DriveAuthExpiredError,
+  findFolderByName,
+  uploadExcelToDriveFolder,
+  type DriveItem,
+} from './utils/googleDrive';
 import {
   clearBatchSnapshot,
   loadBatchSnapshot,
@@ -79,6 +107,19 @@ export default function App() {
   const [selectedRow, setSelectedRow] = useState<ProcessRowResult | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
 
+  // Google Drive (MABKO) integration state (access token kept strictly in memory)
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
+  const [isSigningInGoogle, setIsSigningInGoogle] = useState(false);
+  const [mabkoFolder, setMabkoFolder] = useState<DriveItem | null>(null);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [isSavingToDrive, setIsSavingToDrive] = useState(false);
+  const [saveToDriveError, setSaveToDriveError] = useState<string | null>(null);
+  const [savedDriveFile, setSavedDriveFile] = useState<{
+    name: string;
+    webViewLink?: string;
+  } | null>(null);
+
   const activeJobIdRef = useRef<string | null>(null);
   const lastVersionRef = useRef<number>(0);
   const isRunningRef = useRef<boolean>(false);
@@ -90,6 +131,7 @@ export default function App() {
   const idbSaveTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const hiddenFileInputRef = useRef<HTMLInputElement | null>(null);
+  const openSaveModalAfterSignInRef = useRef<boolean>(false);
 
   useEffect(() => {
     resultsRef.current = results;
@@ -120,6 +162,64 @@ export default function App() {
       // ignore
     }
   }, [isDark]);
+
+  useEffect(() => {
+    return initGoogleAuth(
+      (user, token) => {
+        setGoogleUser(user);
+        setGoogleAccessToken(token);
+      },
+      (user) => {
+        setGoogleUser(user);
+        setGoogleAccessToken(null);
+      }
+    );
+  }, []);
+
+  const handleDriveSignIn = useCallback(async () => {
+    setIsSigningInGoogle(true);
+    setGlobalError(null);
+    setSaveToDriveError(null);
+    try {
+      const { user, accessToken } = await signInWithGoogleDrive();
+      setGoogleUser(user);
+      setGoogleAccessToken(accessToken);
+
+      if (openSaveModalAfterSignInRef.current) {
+        openSaveModalAfterSignInRef.current = false;
+        const folder = await findFolderByName(accessToken, 'MABKO');
+        setMabkoFolder(folder);
+        if (!folder) {
+          setGlobalError(
+            'A pasta "MABKO" não foi localizada neste Google Drive. Verifique se ela existe ou está compartilhada com esta conta.'
+          );
+        } else {
+          setSaveModalOpen(true);
+        }
+      }
+    } catch (err) {
+      openSaveModalAfterSignInRef.current = false;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível concluir a autenticação com o Google Drive.';
+      setGlobalError(msg);
+    } finally {
+      setIsSigningInGoogle(false);
+    }
+  }, []);
+
+  const handleDriveSignOut = useCallback(async () => {
+    setMabkoFolder(null);
+    setGoogleAccessToken(null);
+    setSaveModalOpen(false);
+    await signOutGoogleDrive();
+  }, []);
+
+  const handleDriveAuthExpired = useCallback(() => {
+    clearGoogleAccessToken();
+    setGoogleAccessToken(null);
+  }, []);
 
   const persistIdbNow = useCallback(
     (
@@ -853,6 +953,97 @@ export default function App() {
     [lastFileName]
   );
 
+  const targetDriveFileName = useMemo(() => {
+    const baseName = lastFileName.replace(/\.(xlsx|xls|csv)$/i, '') || 'planilha';
+    return `${baseName}_citacoes_analisadas.xlsx`;
+  }, [lastFileName]);
+
+  const handleOpenSaveToMabko = useCallback(async () => {
+    if (results.length === 0) return;
+    setGlobalError(null);
+    setSaveToDriveError(null);
+    setSavedDriveFile(null);
+
+    if (!googleAccessToken) {
+      openSaveModalAfterSignInRef.current = true;
+      await handleDriveSignIn();
+      return;
+    }
+
+    let targetFolder = mabkoFolder;
+    if (!targetFolder) {
+      try {
+        targetFolder = await findFolderByName(googleAccessToken, 'MABKO');
+        setMabkoFolder(targetFolder);
+      } catch (err) {
+        if (err instanceof DriveAuthExpiredError) {
+          handleDriveAuthExpired();
+          openSaveModalAfterSignInRef.current = true;
+          await handleDriveSignIn();
+          return;
+        }
+        setGlobalError(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao localizar a pasta MABKO no Google Drive.'
+        );
+        return;
+      }
+    }
+
+    if (!targetFolder) {
+      setGlobalError(
+        'Nenhuma pasta chamada "MABKO" foi localizada no seu Google Drive.'
+      );
+      return;
+    }
+
+    setSaveModalOpen(true);
+  }, [
+    results.length,
+    googleAccessToken,
+    mabkoFolder,
+    handleDriveSignIn,
+    handleDriveAuthExpired,
+  ]);
+
+  const handleConfirmSaveToMabko = useCallback(async () => {
+    if (!googleAccessToken || !mabkoFolder || results.length === 0) return;
+    setIsSavingToDrive(true);
+    setSaveToDriveError(null);
+    try {
+      const { blob, fileName } = buildResultsExcelBlob(results, lastFileName);
+      const uploaded = await uploadExcelToDriveFolder({
+        accessToken: googleAccessToken,
+        folderId: mabkoFolder.id,
+        fileName,
+        blob,
+      });
+      setSavedDriveFile({
+        name: uploaded.name,
+        webViewLink: uploaded.webViewLink,
+      });
+      setSaveModalOpen(false);
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        handleDriveAuthExpired();
+      }
+      setSaveToDriveError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao enviar o relatório para a pasta MABKO no Google Drive.'
+      );
+    } finally {
+      setIsSavingToDrive(false);
+    }
+  }, [
+    googleAccessToken,
+    mabkoFolder,
+    results,
+    lastFileName,
+    handleDriveAuthExpired,
+  ]);
+
   const completedCount = results.filter(
     (r) => r.status !== 'AGUARDANDO' && r.status !== 'CONSULTANDO'
   ).length;
@@ -1043,6 +1234,50 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                  <FolderOpen className="w-3.5 h-3.5 text-blue-800 dark:text-blue-400" aria-hidden="true" />
+                  Google Drive · MABKO
+                </h2>
+              </div>
+              {googleAccessToken && googleUser ? (
+                <div className="space-y-2">
+                  <p className="text-slate-700 dark:text-slate-300 truncate" title={googleUser.email ?? undefined}>
+                    {googleUser.displayName || googleUser.email}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {mabkoFolder ? 'Pasta MABKO conectada' : 'Buscando pasta MABKO...'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleDriveSignOut()}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400"
+                  >
+                    <LogOut className="w-3 h-3" aria-hidden="true" />
+                    Desconectar conta Google
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Acesse e salve planilhas diretamente na sua pasta MABKO.
+                  </p>
+                  <GoogleSignInButton
+                    onClick={() => void handleDriveSignIn()}
+                    disabled={isSigningInGoogle}
+                    label={
+                      isSigningInGoogle
+                        ? 'Conectando...'
+                        : googleUser
+                          ? 'Reconectar Drive'
+                          : 'Entrar com o Google'
+                    }
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
@@ -1092,6 +1327,34 @@ export default function App() {
             </div>
           )}
 
+          {savedDriveFile && (
+            <div className="max-w-6xl mx-auto mb-6 p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-md text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-3">
+              <span>
+                Relatório <strong>{savedDriveFile.name}</strong> salvo com sucesso na pasta <strong>MABKO</strong> do Google Drive.
+              </span>
+              <div className="flex items-center gap-3 shrink-0">
+                {savedDriveFile.webViewLink && (
+                  <a
+                    href={savedDriveFile.webViewLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold underline hover:no-underline"
+                  >
+                    Abrir no Google Drive
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSavedDriveFile(null)}
+                  className="font-semibold hover:underline"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeView === 'upload' && (
             <UploadWorkspace
               workbook={workbook}
@@ -1110,6 +1373,14 @@ export default function App() {
                 }
               }}
               onStartAutomation={handleStartAutomation}
+              driveUser={googleUser}
+              driveToken={googleAccessToken}
+              isSigningInDrive={isSigningInGoogle}
+              mabkoFolder={mabkoFolder}
+              onMabkoFolderResolved={setMabkoFolder}
+              onDriveSignIn={() => void handleDriveSignIn()}
+              onDriveSignOut={() => void handleDriveSignOut()}
+              onDriveAuthExpired={handleDriveAuthExpired}
             />
           )}
 
@@ -1134,6 +1405,8 @@ export default function App() {
                 onPause={handlePause}
                 onRetryFailed={handleRetryFailed}
                 onExport={handleExport}
+                onSaveToDrive={() => void handleOpenSaveToMabko()}
+                driveFolderName={mabkoFolder?.name ?? 'MABKO'}
               />
 
               <ResultsTable
@@ -1155,6 +1428,22 @@ export default function App() {
       <ProcessDetailDrawer
         row={selectedRow}
         onClose={() => setSelectedRow(null)}
+      />
+
+      <SaveToMabkoModal
+        isOpen={saveModalOpen}
+        folderName={mabkoFolder?.name ?? 'MABKO'}
+        targetFileName={targetDriveFileName}
+        rowCount={results.length}
+        isSaving={isSavingToDrive}
+        error={saveToDriveError}
+        onCancel={() => {
+          if (!isSavingToDrive) {
+            setSaveModalOpen(false);
+            setSaveToDriveError(null);
+          }
+        }}
+        onConfirm={() => void handleConfirmSaveToMabko()}
       />
     </div>
   );

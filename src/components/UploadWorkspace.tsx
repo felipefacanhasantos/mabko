@@ -11,15 +11,18 @@ import {
   Sparkles,
   Clock,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type { ColumnMapping, SheetUnderstanding } from '../types';
 import type { ParsedWorkbook } from '../utils/excel';
+import type { DriveItem } from '../utils/googleDrive';
 import { estimateBatchVerificationTimeFromRows } from '../utils/timeEstimate';
+import { GoogleDrivePanel } from './GoogleDrivePanel';
 
 interface UploadWorkspaceProps {
   workbook: ParsedWorkbook | null;
   selectedSheet: string;
   onSelectSheet: (sheetName: string) => void;
-  onFileSelected: (file: File) => void;
+  onFileSelected: (file: File) => void | Promise<void>;
   onLoadSample: () => void;
   onDownloadTemplate: () => void;
   understanding: SheetUnderstanding | null;
@@ -28,6 +31,14 @@ interface UploadWorkspaceProps {
   mapping: ColumnMapping;
   onReanalyzeSheet: () => void;
   onStartAutomation: () => void;
+  driveUser: User | null;
+  driveToken: string | null;
+  isSigningInDrive: boolean;
+  mabkoFolder: DriveItem | null;
+  onMabkoFolderResolved: (folder: DriveItem | null) => void;
+  onDriveSignIn: () => void;
+  onDriveSignOut: () => void;
+  onDriveAuthExpired: () => void;
 }
 
 const CNJ_TR_TO_TJ: Record<string, { acronym: string; uf: string }> = {
@@ -155,6 +166,14 @@ export const UploadWorkspace: React.FC<UploadWorkspaceProps> = ({
   mapping,
   onReanalyzeSheet,
   onStartAutomation,
+  driveUser,
+  driveToken,
+  isSigningInDrive,
+  mabkoFolder,
+  onMabkoFolderResolved,
+  onDriveSignIn,
+  onDriveSignOut,
+  onDriveAuthExpired,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -340,6 +359,21 @@ export const UploadWorkspace: React.FC<UploadWorkspaceProps> = ({
           </div>
         )}
       </div>
+
+      {/* Google Drive MABKO Folder Access */}
+      <GoogleDrivePanel
+        user={driveUser}
+        accessToken={driveToken}
+        isSigningIn={isSigningInDrive}
+        mabkoFolder={mabkoFolder}
+        onMabkoFolderResolved={onMabkoFolderResolved}
+        onSignIn={onDriveSignIn}
+        onSignOut={onDriveSignOut}
+        onAuthExpired={onDriveAuthExpired}
+        onFileLoadedFromDrive={async (file) => {
+          await onFileSelected(file);
+        }}
+      />
 
       {/* How it works strip when no workbook loaded */}
       {!workbook && (

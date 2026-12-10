@@ -160,8 +160,7 @@ export async function processCourtBatchItems(params: {
         const jbRes = await searchJusbrasilProcess(
           item.parsedCnj.formatted,
           item.parsedCnj.digits,
-          courtInfo.acronym,
-          item.client
+          courtInfo.acronym
         );
         jusbrasilFound = jbRes.foundOnJusbrasil;
         jusbrasilReport = jbRes.searchReport || null;
@@ -170,19 +169,12 @@ export async function processCourtBatchItems(params: {
         jusbrasilReport = null;
       }
 
-      const clientLower = item.client.trim().toLowerCase();
-      const clientMatchedInJb =
-        Boolean(clientLower) &&
-        Boolean(jusbrasilReport) &&
-        jusbrasilReport!.toLowerCase().includes(clientLower);
-
-      if (!jusbrasilFound || !clientMatchedInJb) {
+      if (!jusbrasilFound) {
         try {
           const searchRes = await searchPublicDjeFallback(
             item.parsedCnj.formatted,
             item.parsedCnj.digits,
-            courtInfo.acronym,
-            item.client
+            courtInfo.acronym
           );
           webSearchReport = searchRes.searchReport;
           pushSources(searchRes.sources);
@@ -198,8 +190,7 @@ export async function processCourtBatchItems(params: {
         const searchRes = await searchPublicDjeFallback(
           item.parsedCnj.formatted,
           item.parsedCnj.digits,
-          courtInfo.acronym,
-          item.client
+          courtInfo.acronym
         );
         webSearchReport = searchRes.searchReport;
         pushSources(searchRes.sources);
@@ -249,10 +240,6 @@ export async function processCourtBatchItems(params: {
       !hasJusbrasilConfirmation &&
       !hasWebConfirmation;
 
-    const finalExplanation = isBatchRateError
-      ? `${dataJudHit.errorMessage ?? 'Servidor do tribunal temporariamente sobrecarregado.'}${jusbrasilChecked ? ' Pesquisas obrigatórias no Jusbrasil e DJe também não encontraram registro público.' : ''} Clique em Reprocessar Erros ou tente novamente.`
-      : analysis.explanation;
-
     return {
       rowIndex: item.row.rowIndex,
       rawRow: item.row.rawRow ?? {},
@@ -274,7 +261,7 @@ export async function processCourtBatchItems(params: {
       citationDate: analysis.citationDate,
       citationType: analysis.citationType,
       clientAttribution: analysis.clientAttribution,
-      explanation: finalExplanation,
+      explanation: analysis.explanation,
       processMetadata: dataJudHit.found
         ? {
             classe: dataJudHit.classe,
